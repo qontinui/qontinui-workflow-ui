@@ -39,13 +39,41 @@ jobs:
         # Trusted Publishers requires 11.5.1+. Without this, the publish
         # step sends an empty auth header and gets 404 even when the
         # OIDC + provenance flow succeeds.
-        run: npm install --global npm@latest
+        #
+        # Pin to the 11.x line rather than `@latest`. `@latest` is a moving
+        # target: npm 12 shipped with
+        # `engines.node = ^22.22.2 || ^24.15.0 || >=26.0.0`, so on the node@20
+        # pinned above it aborts with EBADENGINE and the release never
+        # publishes. qontinui/ui-bridge-auto (v0.1.8, run 33299834877) and
+        # qontinui/ui-bridge failed exactly here; qontinui-workflow-utils
+        # received the same fix in e4b06a5. `npm@^11` supports node ^20.17.0
+        # and is above the 11.5.1 trusted-publishing floor.
+        run: npm install --global npm@^11
 
       - name: Install dependencies
         run: npm ci
 
+      # THE RELEASE PATH GATES ITSELF - it is the only thing that can.
+      #
+      # `qontinui-ci.yml`'s `push:` trigger is scoped to `master` and the
+      # `merge-candidate*` globs, so a `v*` tag push fires ONLY this workflow.
+      # Its typecheck therefore has to run here, BEFORE `npm publish`: an
+      # `npm publish` is not retractable. Same order as `qontinui-ci.yml`'s
+      # `build` job (install -> typecheck -> build), mirroring
+      # qontinui-workflow-utils e4b06a5. There is deliberately no `Test` or
+      # `Lint` step: this package declares neither script, and a
+      # guaranteed-green step on the release path is the failure this block
+      # exists to remove. Add each in the same change that adds its script.
+      - name: Type check
+        run: npm run typecheck
+
       - name: Build
         run: npm run build
+
+      - name: Tag matches package.json version
+        # A publish is irreversible: refuse a tag that does not name the
+        # version this commit actually declares.
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
 
       - name: Publish
         # --provenance generates an attestation linking the npm tarball
